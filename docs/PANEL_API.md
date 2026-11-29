@@ -39,7 +39,7 @@
 
 - `GET /nodes?q=&country=&asn=&isp=&group=&online=&unique=1&page=1&size=50`
   → `{items:[Node], total, summary:{nodes,online,unique_egress_ips}}`
-  - `Node`：`id, alias, region, isp_label, tags, weight, enabled, online, egress_ip{v4,v6,source}, geo{country,region,city,asn,asn_org,isp,sources}, inflight, bytes_in, bytes_out, latency_ewma_ms, breaker_state, last_heartbeat, version, groups, transport, planes, duplicate_of, created_at, updated_at`
+  - `Node`：`id, alias, region, isp_label, tags, weight, enabled, online, egress_ip{v4,v6,source}, geo{country,region,city,asn,asn_org,isp,sources}, inflight, bytes_in, bytes_out, latency_ewma_ms, breaker_state, last_heartbeat, version, groups, transport, planes, duplicate_of, created_at, updated_at`；`inflight` 为当前活跃数据流数，用于 `least_inflight`。
 - `PATCH /nodes/{id}`：`{alias?,tags?,weight?,region?,isp_label?,enabled?}` → `Node`（写审计）
 - `POST /nodes/{id}/kick`：`{reason?}` → `{ok:true}`（强制下线，写审计）
 - `POST /nodes/{id}/probe`：`{kind:"ping"|"tcping"|"http"|"dns", target?, payload_b64?}`

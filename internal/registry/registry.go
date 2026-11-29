@@ -297,7 +297,14 @@ func (r *Registry) UpdateStats(nodeID string, st protocol.Stats) {
 		return
 	}
 	n := &ns.node
-	n.Inflight = st.Inflight
+	// Scheduler "inflight" must mean active data streams, not the short-lived
+	// target-dial counter. New nodes report ActiveStreams; fall back to the old
+	// Inflight field for compatibility with pre-upgrade nodes.
+	active := st.ActiveStreams
+	if active == 0 && st.Inflight > 0 {
+		active = st.Inflight
+	}
+	n.Inflight = active
 	if n.Inflight < 0 {
 		n.Inflight = 0
 	}

@@ -152,7 +152,7 @@ func TestUpdateStats(t *testing.T) {
 	if _, _, err := r.AttachPlane(meta("node-a", 0, "1.2.3.4")); err != nil {
 		t.Fatal(err)
 	}
-	r.UpdateStats("node-a", protocol.Stats{Inflight: 5, BytesIn: 100, BytesOut: 200, LatencyMS: 100, Transport: "ws", Version: "9.9.9"})
+	r.UpdateStats("node-a", protocol.Stats{Inflight: 9, ActiveStreams: 5, BytesIn: 100, BytesOut: 200, LatencyMS: 100, Transport: "ws", Version: "9.9.9"})
 	n, _ := r.Get("node-a")
 	if n.Inflight != 5 || n.BytesIn != 100 || n.BytesOut != 200 || n.LatencyEWMA != 100 {
 		t.Fatalf("stats not applied: %+v", n)
@@ -160,7 +160,7 @@ func TestUpdateStats(t *testing.T) {
 	if n.Transport != "ws" || n.Version != "9.9.9" {
 		t.Fatalf("transport/version not applied: %+v", n)
 	}
-	r.UpdateStats("node-a", protocol.Stats{Inflight: 2, BytesIn: 50, BytesOut: 60, LatencyMS: 200})
+	r.UpdateStats("node-a", protocol.Stats{Inflight: 2, ActiveStreams: 2, BytesIn: 50, BytesOut: 60, LatencyMS: 200})
 	n, _ = r.Get("node-a")
 	wantEWMA := 0.8*100 + 0.2*200
 	if n.LatencyEWMA < wantEWMA-0.001 || n.LatencyEWMA > wantEWMA+0.001 {

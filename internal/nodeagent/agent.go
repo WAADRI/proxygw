@@ -735,7 +735,7 @@ func (a *Agent) Status() Status {
 		BytesIn:  a.bytesIn.Load(),
 		BytesOut: a.bytesOut.Load(),
 		Streams:  a.activeStreams.Load(),
-		Inflight: a.inflight.Load(),
+		Inflight: a.activeStreams.Load(),
 		Version:  a.version,
 	}
 	a.stMu.Lock()

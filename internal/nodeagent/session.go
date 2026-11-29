@@ -392,7 +392,7 @@ func (s *session) statsLoop() {
 func (s *session) sendStats() {
 	v4, v6 := s.a.egress()
 	stats := protocol.Stats{
-		Inflight:      s.a.inflight.Load(),
+		Inflight:      s.a.activeStreams.Load(),
 		ActiveStreams: s.a.activeStreams.Load(),
 		BytesIn:       s.a.bytesIn.Load(),
 		BytesOut:      s.a.bytesOut.Load(),

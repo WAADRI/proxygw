@@ -34,6 +34,7 @@
 | 代理入口 | HTTP absolute-form 普通转发、CONNECT、Upgrade/101 透传、keep-alive、分块传输；SOCKS5（RFC1928/1929，仅 CONNECT）；三入口共用同一条认证→授权→选点→建流→转发管线 |
 | 授权 | 凭据多套、argon2id、组绑定、fail-closed（组内无节点返回 503，绝不回退全部节点）、禁用/过期即时踢会话、来源 CIDR/协议/并发/带宽限制 |
 | 调度 | random / least_inflight / fastest / weighted(SWRR)；会话粘性（TTL 滑动、每节点 key 上限）；粘性黑名单（来源 IP、目标与节点三维度，优先级最高）；熔断 closed/open/half_open；令牌桶限流；响应首字节前透明重试一次；ACL `route` 动作可按目标域名/IP/CIDR 强制节点组并覆盖凭据组 |
+| 节点在途 | `inflight` 表示节点当前活跃数据流数（从目标拨号到转发结束），不是仅 10s 拨号计数；`least_inflight` 使用该值。粘性命中会优先复用绑定节点，因此开启粘性时新请求不一定严格按最少在途分配；关闭粘性或使用新的“凭据+来源 IP”key 才能看到严格均衡 |
 | 节点元数据 | 出口 IP 由节点自行探测（手工 > HTTPS 回声，IPv4/IPv6 分别处理）；出口去重与「独立出口 IP 数」；MMDB + preset/template/schema 三层归属地 provider（禁止格式嗅探）；字段级 source；SSRF 防护；provider 测试按钮；节点拨测（ping/tcping/http/dns）；DNS 专项转发 |
 | 面板 | 登录（argon2id + JWT + 登录限速/锁定 + 可选 TOTP）、总览指标卡/趋势/证书/会话/TopN/运行设置、节点/组/凭据/规则 CRUD、运行设置热更+撤销、审计查询、SSE 实时推送 + 3s 轮询兜底 |
 | 可观测 | Prometheus 指标（请求/失败/延迟/连接/在线/唯一出口/隧道/熔断/限流/重试）、结构化 slog、`/healthz`、`/version`（ldflags 注入）、15 分钟内存趋势、Webhook 告警 |
