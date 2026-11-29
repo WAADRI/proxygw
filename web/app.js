@@ -2213,6 +2213,7 @@
     replacing: '替换中',
     restarting: '重启中',
     success: '成功',
+    up_to_date: '已是最新',
     failed: '失败',
     rolled_back: '已回滚'
   };
@@ -2225,6 +2226,7 @@
     replacing: 'warn',
     restarting: 'warn',
     success: 'ok',
+    up_to_date: 'ok',
     failed: 'fail',
     rolled_back: 'warn'
   };
@@ -2585,7 +2587,7 @@
   // 更新进行中时按钮禁用并显示「更新中」。
   function nodeUpdateClearButton(node) {
     var meta = nodeUpdateMeta(node);
-    if (!meta.update || !meta.state || meta.state === 'idle' || meta.state === 'success') return null;
+    if (!meta.update || !meta.state || meta.state === 'idle' || meta.state === 'success' || meta.state === 'up_to_date') return null;
     return btn('清除状态', {
       small: true,
       action: 'nodes-update-clear',

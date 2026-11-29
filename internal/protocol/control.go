@@ -24,6 +24,7 @@ const (
 	UpdateReplacing      = "replacing"
 	UpdateRestarting     = "restarting"
 	UpdateSuccess        = "success"
+	UpdateUpToDate       = "up_to_date"
 	UpdateFailed         = "failed"
 	UpdateRolledBack     = "rolled_back"
 )

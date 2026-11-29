@@ -194,7 +194,7 @@ func (a *Agent) runUpdate(cmd protocol.UpdateCommand) {
 		return
 	}
 	if !staged.Updated {
-		a.finishUpdate(fmt.Sprintf("已是最新版本 %s", staged.Version))
+		a.finishUpToDate(fmt.Sprintf("已是最新版本 %s", staged.Version), staged.Version)
 		return
 	}
 	helperStarted := false
@@ -305,6 +305,25 @@ func (a *Agent) finishUpdate(message string) {
 		State:          protocol.UpdateSuccess,
 		CurrentVersion: a.version,
 		TargetVersion:  a.version,
+		Progress:       100,
+		Message:        message,
+	})
+	a.updateMu.Lock()
+	a.updateRunning = false
+	a.updateMu.Unlock()
+}
+
+// finishUpToDate reports a successful check that found no newer release. This
+// is deliberately distinct from UpdateSuccess: no file was downloaded,
+// replaced, or restarted, and the panel must not present it as an upgrade.
+func (a *Agent) finishUpToDate(message, version string) {
+	if version == "" {
+		version = a.version
+	}
+	a.setUpdateStatus(protocol.UpdateStatus{
+		State:          protocol.UpdateUpToDate,
+		CurrentVersion: a.version,
+		TargetVersion:  version,
 		Progress:       100,
 		Message:        message,
 	})
