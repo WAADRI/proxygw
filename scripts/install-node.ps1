@@ -1,11 +1,12 @@
-# proxygw 节点一键接入脚本（Windows / PowerShell）
+﻿# proxygw 节点一键接入脚本（Windows / PowerShell）
 #
 # 用法（管理员 PowerShell）：
 #   .\install-node.ps1 -Server https://gw.example.com:443 -Token <接入令牌> -Pin "sha256/..." `
 #       -ClientId node-win-1 -Tags "cn-residential,telecom" -Alias "华东住宅节点"
 #
 # 可选：-Binary C:\path\to\proxygw-client.exe  使用本地二进制（默认从 DownloadBase 下载）
-#       -NoService                             只安装与自检，不注册 Windows 服务（需要 NSSM）
+#       -ServiceName proxygw-client            自定义 Windows 服务名
+#       -NoService                             只安装与自检，不注册 Windows 服务
 # 说明：Token 只写入 %ProgramData%\proxygw\config.client.yaml（ACL 限制为管理员+服务账号）。
 [CmdletBinding()]
 param(
@@ -21,6 +22,7 @@ param(
     [string]$Binary = "",
     [string]$DownloadBase = "https://downloads.example.invalid/proxygw",
     [string]$Version = "latest",
+    [string]$ServiceName = "proxygw-client",
     [switch]$NoService
 )
 
@@ -86,20 +88,13 @@ Info "配置校验"
 & $Exe -config $ConfigPath -check-config
 if ($LASTEXITCODE -ne 0) { Die "配置校验失败" }
 
-$nssm = Get-Command nssm.exe -ErrorAction SilentlyContinue
-if (-not $NoService -and $nssm) {
-    Info "注册 Windows 服务 proxygw-client（NSSM）"
-    & nssm.exe install proxygw-client $Exe | Out-Null
-    & nssm.exe set proxygw-client AppParameters "-config `"$ConfigPath`"" | Out-Null
-    & nssm.exe set proxygw-client AppDirectory $InstallDir | Out-Null
-    & nssm.exe set proxygw-client AppStdout (Join-Path $ConfigDir "client.log") | Out-Null
-    & nssm.exe set proxygw-client AppStderr (Join-Path $ConfigDir "client.err.log") | Out-Null
-    & nssm.exe set proxygw-client Start SERVICE_AUTO_START | Out-Null
-    & nssm.exe start proxygw-client | Out-Null
+$serviceLog = Join-Path $ConfigDir "client.log"
+if (-not $NoService) {
+    Info "注册 Windows 原生服务 $ServiceName（无需 NSSM）"
+    & $Exe install -config $ConfigPath -log-file $serviceLog -service-name $ServiceName
+    if ($LASTEXITCODE -ne 0) { Die "Windows 服务安装失败" }
     Start-Sleep -Seconds 2
-    Get-Service proxygw-client | Format-Table -AutoSize
-} elseif (-not $NoService) {
-    Info "未找到 nssm.exe；已跳过服务注册。可手动运行：`"$Exe`" -config `"$ConfigPath`""
+    & $Exe status -service-name $ServiceName
 } else {
     Info "已跳过服务注册。手动运行：`"$Exe`" -config `"$ConfigPath`""
 }
@@ -116,5 +111,5 @@ try {
 Write-Host @"
 
 接入完成。请到服务端面板「节点」页确认节点在线，并核对出口 IP / 归属地。
-排障顺序：防火墙（TCP+UDP 443）→ pin 指纹 → token 是否吊销 → 日志 $ConfigDir\client.err.log
+排障顺序：防火墙（TCP+UDP 443）→ pin 指纹 → token 是否吊销 → 日志 $serviceLog
 "@ -ForegroundColor Green

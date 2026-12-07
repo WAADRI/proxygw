@@ -39,7 +39,7 @@
 | 面板 | 登录（argon2id + JWT + 登录限速/锁定 + 可选 TOTP）、总览指标卡/趋势/证书/会话/TopN/运行设置、节点/组/凭据/规则 CRUD、运行设置热更+撤销、审计查询、SSE 实时推送 + 3s 轮询兜底 |
 | 可观测 | Prometheus 指标（请求/失败/延迟/连接/在线/唯一出口/隧道/熔断/限流/重试）、结构化 slog、`/healthz`、`/version`（ldflags 注入）、15 分钟内存趋势、Webhook 告警 |
 | 安全 | SPKI pin（多 pin + pin_next 轮换窗口）、ca 模式、自签证书自动生成、私钥权限校验、证书热重载、mTLS、per-node 令牌（常量时间比较、即时吊销）、ACL 强制默认拒绝清单、PROXY protocol v2、HttpOnly/Secure/SameSite Cookie、CSRF、CSP |
-| 增强 | IPv6 双栈、zstd 压缩、trace id 贯穿、TopN 目标统计、时钟偏移检测、一键接入脚本、Docker/compose/systemd |
+| 增强 | IPv6 双栈、zstd 压缩、trace id 贯穿、TopN 目标统计、时钟偏移检测、一键接入脚本、Docker/compose/systemd、原生 Windows 服务 |
 
 ## 快速开始
 
@@ -213,9 +213,9 @@ UPDATE_PROXIES='https://gh-proxy.com/{url}'
 - systemd 裸二进制优先通过 `systemctl restart` 重启，直接运行的二进制由 helper 直接启动；
 - 状态通过 `UPDATE_STATUS`/`STATS` 回传，面板显示：检查中、下载中、已校验、待重启、替换中、重启中、成功、已是最新、失败、已回滚。批量更新遇到“已是最新”会自动重试一次，避免刚发布版本时的元数据缓存导致漏更新。
 
-Windows 裸二进制也支持该流程（helper 从状态目录运行，不锁住目标 `.exe`）。更新命令本身不携带任意 URL，节点只从配置的 GitHub 仓库/代理获取并校验 Release。
+Windows 裸二进制/原生 Windows 服务也支持该流程（helper 从状态目录运行，不锁住目标 `.exe`）。更新命令本身不携带任意 URL，节点只从配置的 GitHub 仓库/代理获取并校验 Release。
 
-**Windows 服务（NSSM / sc.exe）**：节点会从注册表 `SYSTEM\CurrentControlSet\Services\<name>\Parameters` 的 `Application`（NSSM）或 `ImagePath`（sc.exe）自动识别启动当前二进制的服务。helper 会先停止该服务、等待旧进程退出、替换二进制，再启动服务。Windows 服务节点上的 helper 不再作为服务子进程启动，而是通过一次性 Windows 计划任务以 SYSTEM 身份运行，因此 NSSM 停止服务时不会把 helper 一起结束；任务执行完成后自动删除。若自动识别失败，可在服务环境变量中设置：
+**Windows 服务（原生 SCM / NSSM）**：节点会从注册表 `SYSTEM\CurrentControlSet\Services\<name>\Parameters` 的 `Application`（NSSM）或 `ImagePath`（原生服务/sc.exe）自动识别启动当前二进制的服务。helper 会先停止该服务、等待旧进程退出、替换二进制，再启动服务。Windows 服务节点上的 helper 不再作为服务子进程启动，而是通过一次性 Windows 计划任务以 SYSTEM 身份运行，因此停止服务时不会把 helper 一起结束；任务执行完成后自动删除。原生 Windows 服务通过 `proxygw-client.exe install` 安装，无需 NSSM。若自动识别失败，可在服务环境变量中设置：
 
 ```text
 UPDATE_SERVICE_NAME=<Windows 服务名>
@@ -424,7 +424,17 @@ chown -R proxygw:proxygw /var/lib/proxygw
 systemctl daemon-reload && systemctl enable --now proxygw-server
 ```
 
-Windows 服务见 [`deploy/windows-service.md`](deploy/windows-service.md)。
+Windows 服务使用内置的 `install` / `uninstall` / `start` / `stop` / `restart` / `status` 子命令，直接通过 SCM 注册和运行，**无需 NSSM、WinSW 或 `sc create`**。管理员 PowerShell 示例：
+
+```powershell
+.\proxygw-client.exe install -config C:\proxygw\config.client.yaml
+.\proxygw-client.exe status
+.\proxygw-client.exe restart
+.\proxygw-client.exe stop
+.\proxygw-client.exe uninstall
+```
+
+完整参数、日志、自定义服务名和 NSSM 迁移见 [`deploy/windows-service.md`](deploy/windows-service.md)。
 
 ### 节点一键接入
 
@@ -486,7 +496,7 @@ sudo ./scripts/install-node.sh --server https://gw.example.com:443 \
 ```
 cmd/proxygw-server        服务端入口（装配、信号、优雅停机）
 cmd/proxygw-client        节点入口
-internal/version|logx|config|model|store|protocol|fsm|certs|transport|tunnel|nodeagent
+internal/version|logx|config|model|store|protocol|fsm|certs|transport|tunnel|nodeagent|winservice
 internal/registry|nodesauth|auth|groups|rules|acl|sched|proxy|geo|probe
 internal/metrics|audit|settings|panel|health|identity|app|integration
 web/                      内嵌前端（embed.FS）

@@ -8,9 +8,12 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"log/slog"
 	"os"
 	"os/signal"
+	"path/filepath"
+	"strings"
 	"syscall"
 	"time"
 
@@ -20,6 +23,7 @@ import (
 	"proxygw/internal/nodeagent"
 	"proxygw/internal/updater"
 	"proxygw/internal/version"
+	"proxygw/internal/winservice"
 )
 
 // clientSession is the subset of app.Client the reconnect loop needs; tests
@@ -36,8 +40,13 @@ type clientSession interface {
 func main() { os.Exit(run()) }
 
 func run() int {
+	if cmd := winservice.Command(os.Args[1:]); cmd != "" {
+		return winservice.RunCommand("client", os.Args[1:])
+	}
 	var (
 		configPath    = flag.String("config", "config.client.yaml", "节点配置文件路径")
+		serviceName   = flag.String("service-name", winservice.DefaultName("client"), "Windows 服务名（内部/服务模式使用）")
+		logFile       = flag.String("log-file", "", "日志文件路径（Windows 服务模式建议设置）")
 		showVersion   = flag.Bool("version", false, "打印版本信息后退出")
 		checkOnly     = flag.Bool("check-config", false, "仅校验配置后退出")
 		updateCheck   = flag.Bool("update-check", false, "仅检查 GitHub 是否有新版本")
@@ -53,7 +62,6 @@ func run() int {
 		updateService = flag.String("update-service", "", "内部使用：Windows 服务名")
 	)
 	flag.Parse()
-
 	if *applyUpdate {
 		return runUpdateHelper(updateHelperInvocation{
 			target:  *updateTarget,
@@ -76,19 +84,30 @@ func run() int {
 		return updater.HandleCLI("client", slog.Default(), version.Version, *updateCheck, *updateNow)
 	}
 
-	cfg, warnings, err := loadClientConfig(*configPath)
+	serviceMode := winservice.IsService()
+	if serviceMode {
+		prepareServiceWorkingDir(configPath)
+	}
+	logWriter, closeLog, err := openLogWriter(serviceMode, *logFile, *configPath, "client")
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "启动失败：%v\n", err)
 		return 1
 	}
-	logger, err := logx.New(cfg.Log, os.Stderr)
+	defer closeLog()
+
+	cfg, warnings, err := loadClientConfig(*configPath)
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "启动失败：%v\n", err)
+		fmt.Fprintf(logWriter, "启动失败：%v\n", err)
+		return 1
+	}
+	logger, err := logx.New(cfg.Log, logWriter)
+	if err != nil {
+		fmt.Fprintf(logWriter, "启动失败：%v\n", err)
 		return 1
 	}
 	logger.Info("proxygw-client 启动中",
 		"version", version.Version, "commit", version.Commit, "build_time", version.BuildTime,
-		"go", version.Current().GoVersion)
+		"go", version.Current().GoVersion, "service_mode", serviceMode)
 	for _, w := range warnings {
 		logger.Warn(w)
 	}
@@ -97,12 +116,56 @@ func run() int {
 		return 0
 	}
 
+	runClient := func(ctx context.Context) int {
+		updater.StartBackground(ctx, "client", logger, version.Version)
+		return runClientLoop(ctx, logger, cfg, func() (clientSession, error) {
+			return app.NewClient(app.ClientOptions{Config: cfg, Logger: logger})
+		}, shutdownReconnectDelay)
+	}
+	if serviceMode {
+		if err := winservice.RunService(strings.TrimSpace(*serviceName), runClient); err != nil {
+			logger.Error("Windows 服务运行失败", "error", err)
+			return 1
+		}
+		return 0
+	}
+
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	updater.StartBackground(ctx, "client", logger, version.Version)
-	return runClientLoop(ctx, logger, cfg, func() (clientSession, error) {
-		return app.NewClient(app.ClientOptions{Config: cfg, Logger: logger})
-	}, shutdownReconnectDelay)
+	return runClient(ctx)
+}
+
+// prepareServiceWorkingDir makes relative paths in the config (state_dir,
+// certificates, etc.) resolve against the config directory instead of
+// C:\Windows\System32, which is the default SCM working directory.
+func prepareServiceWorkingDir(configPath *string) {
+	abs, err := filepath.Abs(*configPath)
+	if err != nil {
+		return
+	}
+	*configPath = abs
+	_ = os.Chdir(filepath.Dir(abs))
+}
+
+func openLogWriter(serviceMode bool, path, configPath, role string) (io.Writer, func(), error) {
+	if strings.TrimSpace(path) == "" {
+		if !serviceMode {
+			return os.Stderr, func() {}, nil
+		}
+		path = winservice.DefaultLogPath(role, configPath)
+	}
+	path = strings.TrimSpace(path)
+	if abs, err := filepath.Abs(path); err == nil {
+		path = abs
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		return nil, nil, fmt.Errorf("创建日志目录: %w", err)
+	}
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
+	if err != nil {
+		return nil, nil, fmt.Errorf("打开日志文件 %s: %w", path, err)
+	}
+	return f, func() { _ = f.Close() }, nil
 }
 
 // shutdownReconnectDelay gives a restarting server time to come back before the
