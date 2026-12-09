@@ -1707,6 +1707,117 @@ textarea {
   display: none;
 }
 
+/* ------------------------------------------------------------------ 节点页：展开详情 */
+
+.node-name-main {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+}
+
+.node-name-main .cell-main {
+  min-width: 0;
+}
+
+.node-expand {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 auto;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+  line-height: 1;
+}
+
+.node-expand:hover {
+  color: var(--text);
+  border-color: var(--border-strong);
+  background: var(--panel-2);
+}
+
+.node-expand:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+.node-expand-icon {
+  display: inline-block;
+  font-size: 17px;
+  line-height: 1;
+  transform: translateY(-1px);
+  transition: transform 0.15s ease;
+}
+
+.node-row-expanded .node-expand-icon {
+  transform: translateY(-1px) rotate(90deg);
+}
+
+.node-inline-update {
+  display: inline-flex;
+  margin-top: 5px;
+}
+
+.node-detail-row > td {
+  padding: 0 !important;
+  border-bottom: 1px solid var(--border) !important;
+  background: var(--panel-2);
+}
+
+.node-detail-row:hover > td {
+  background: var(--panel-2) !important;
+}
+
+.node-detail-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 16px 24px;
+  padding: 14px 18px 16px 45px;
+  box-shadow: inset 0 1px 0 var(--border-soft);
+}
+
+.node-detail-section {
+  min-width: 0;
+}
+
+.node-detail-section h4 {
+  margin: 0 0 6px;
+  color: var(--text);
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+}
+
+.node-detail-kv {
+  margin: 0;
+  grid-template-columns: 82px minmax(0, 1fr);
+  gap: 4px 10px;
+  font-size: 12px;
+}
+
+.node-detail-kv dt {
+  color: var(--muted);
+  white-space: normal;
+}
+
+.node-detail-kv dd {
+  min-width: 0;
+  color: var(--text-dim);
+}
+
+.detail-inline {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-wrap: wrap;
+}
+
 /* ------------------------------------------------------------------ 节点页：显示列菜单 */
 
 .column-picker {
@@ -2481,6 +2592,19 @@ body.modal-open {
   .global-banner {
     position: relative;
     top: 0;
+  }
+}
+
+@media (max-width: 1400px) {
+  .node-detail-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 760px) {
+  .node-detail-grid {
+    grid-template-columns: minmax(0, 1fr);
+    padding-left: 18px;
   }
 }
 

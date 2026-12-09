@@ -165,7 +165,7 @@
     handling401: false,
     clockSkew: null,
     overview: null,
-    nodes: { items: [], total: 0, summary: {}, page: 1, size: 50, loaded: false, lastFetch: 0 },
+    nodes: { items: [], total: 0, summary: {}, page: 1, size: 50, loaded: false, lastFetch: 0, expanded: new Set() },
     groups: { items: [], loaded: false },
     credentials: { items: [], loaded: false },
     settings: null,
@@ -1150,7 +1150,7 @@
 
   function resetDataState() {
     state.overview = null;
-    state.nodes = { items: [], total: 0, summary: {}, page: 1, size: 50, loaded: false, lastFetch: 0 };
+    state.nodes = { items: [], total: 0, summary: {}, page: 1, size: 50, loaded: false, lastFetch: 0, expanded: new Set() };
     state.groups = { items: [], loaded: false };
     state.credentials = { items: [], loaded: false };
     state.settings = null;
@@ -2198,7 +2198,29 @@
     { key: 'update', label: '更新状态' },
     { key: 'actions', label: '操作', fixed: true }
   ];
-  var NODE_COLUMNS_STORAGE_KEY = 'proxygw.nodes.columns';
+  var NODE_COLUMNS_STORAGE_KEY = 'proxygw.nodes.columns.v2';
+  // The list is a compact summary by default; the remaining columns stay
+  // available through the column picker and every field is always available in
+  // the expanded detail row.
+  var NODE_DEFAULT_VISIBLE = {
+    name: true,
+    group: false,
+    egress: true,
+    country: false,
+    city: false,
+    asn: false,
+    isp: false,
+    weight: false,
+    inflight: true,
+    latency: true,
+    bytes: false,
+    breaker: false,
+    version: true,
+    transport: false,
+    online: true,
+    update: false,
+    actions: true
+  };
   var nodeColumnVisibility = null;
   var nodeColumnMenuBuilt = false;
 
@@ -2233,7 +2255,9 @@
 
   function defaultNodeColumnVisibility() {
     var map = {};
-    NODE_COLUMN_DEFS.forEach(function (def) { map[def.key] = true; });
+    NODE_COLUMN_DEFS.forEach(function (def) {
+      map[def.key] = def.fixed ? true : !!NODE_DEFAULT_VISIBLE[def.key];
+    });
     return map;
   }
 
@@ -2300,8 +2324,12 @@
     qsa('[data-col]', root || table).forEach(function (cell) {
       cell.classList.toggle('col-hidden', !visible[cell.dataset.col]);
     });
+    var count = nodeVisibleColumnCount();
     var messageCell = qs('#nodes-tbody td.table-message');
-    if (messageCell) messageCell.colSpan = nodeVisibleColumnCount();
+    if (messageCell) messageCell.colSpan = count;
+    qsa('#nodes-tbody tr.node-detail-row > td').forEach(function (cell) {
+      cell.colSpan = count;
+    });
   }
 
   function syncNodeColumnMenuChecks() {
@@ -2583,6 +2611,146 @@
     return td;
   }
 
+  function nodeEgressSourceLabel(source) {
+    var labels = { manual: '手工', peer: '对端', stats: 'STATS', echo: 'IP 回声' };
+    return labels[source] || source || '—';
+  }
+
+  function nodeTagsView(tags) {
+    if (!Array.isArray(tags) || !tags.length) return '—';
+    var holder = el('span', 'cell-chips');
+    tags.forEach(function (tag) { holder.append(el('span', 'tag', tag)); });
+    return holder;
+  }
+
+  function nodeGroupsView(groups) {
+    var names = groupNames(groups);
+    if (!names.length) return '—';
+    var holder = el('span', 'cell-chips');
+    names.forEach(function (name) { holder.append(el('span', 'tag', name)); });
+    return holder;
+  }
+
+  function nodeDetailSection(title, rows) {
+    var section = el('section', 'node-detail-section');
+    section.append(el('h4', null, title));
+    var dl = el('dl', 'kv node-detail-kv');
+    rows.forEach(function (row) { kvRow(dl, row[0], row[1], row[2]); });
+    section.append(dl);
+    return section;
+  }
+
+  function nodeDetailRow(node) {
+    var tr = el('tr', 'node-detail-row');
+    var td = el('td');
+    td.colSpan = nodeVisibleColumnCount();
+    var grid = el('div', 'node-detail-grid');
+    var geo = node.geo || {};
+    var egress = node.egress_ip || {};
+    var meta = nodeUpdateMeta(node);
+    var update = meta.update;
+    var totalBytes = (Number(node.bytes_in) || 0) + (Number(node.bytes_out) || 0);
+
+    grid.append(nodeDetailSection('身份与分组', [
+      ['节点 ID', node.id || '—'],
+      ['别名', node.alias || '—'],
+      ['标签', nodeTagsView(node.tags)],
+      ['节点组', nodeGroupsView(node.groups)],
+      ['权重', node.weight === undefined || node.weight === null ? '—' : String(node.weight)],
+      ['启用', node.enabled === false ? '已禁用' : '启用'],
+      ['重复出口', node.duplicate_of || '—']
+    ]));
+
+    var online = el('span');
+    if (node.online) online.append(badge('在线', 'online'));
+    else online.append(badge('离线', 'offline'));
+    var transport = el('span', 'detail-inline');
+    transport.append(transportBadge(node.transport || ''));
+    if (node.planes) transport.append(el('span', 'cell-sub', '×' + node.planes + ' 平面'));
+    var breaker = el('span');
+    breaker.append(breakerBadge(node.breaker_state));
+
+    grid.append(nodeDetailSection('运行状态', [
+      ['在线状态', online],
+      ['传输', transport],
+      ['版本', node.version || '—'],
+      ['运行时', node.runtime || '—'],
+      ['在途', fmtNum(node.inflight)],
+      ['延迟', fmtLatency(node.latency_ewma_ms)],
+      ['熔断', breaker],
+      ['累计入', fmtBytes(node.bytes_in)],
+      ['累计出', fmtBytes(node.bytes_out)],
+      ['累计合计', fmtBytes(totalBytes)],
+      ['最后心跳', fmtDateTime(node.last_heartbeat)],
+      ['首次发现', fmtDateTime(node.first_seen)]
+    ]));
+
+    grid.append(nodeDetailSection('出口与归属地', [
+      ['IPv4', egress.v4 || '—'],
+      ['IPv6', egress.v6 || '—'],
+      ['来源', nodeEgressSourceLabel(egress.source)],
+      ['出口更新时间', fmtDateTime(egress.updated_at)],
+      ['国家/地区', countryLabel(geo.country)],
+      ['省份/地区', geo.region || '—'],
+      ['城市', geo.city || '—'],
+      ['ASN', geo.asn ? 'AS' + geo.asn : '—'],
+      ['ASN 组织', geo.asn_org || '—'],
+      ['ISP', node.isp_label || geo.isp || '—'],
+      ['归属地 Provider', geo.provider || '—'],
+      ['归属地解析时间', fmtDateTime(geo.updated_at)]
+    ]));
+
+    var updateState;
+    if (update && meta.state) {
+      var label = nodeUpdateStateLabel(meta.state);
+      var progress = Number(update.progress);
+      if (meta.active && Number.isFinite(progress)) {
+        label += ' ' + Math.max(0, Math.min(100, Math.round(progress))) + '%';
+      }
+      updateState = el('span', 'detail-inline');
+      updateState.append(badge(label, NODE_UPDATE_VARIANTS[meta.state] || 'muted'));
+    } else if (meta.docker) {
+      updateState = 'Docker · 镜像更新';
+    } else {
+      updateState = '—';
+    }
+    grid.append(nodeDetailSection('更新', [
+      ['更新状态', updateState],
+      ['更新能力', node.update_capable === false ? '不支持' : '支持'],
+      ['当前版本', update && update.current_version ? update.current_version : (node.version || '—')],
+      ['目标版本', update && update.target_version ? update.target_version : '—'],
+      ['进度', update && Number.isFinite(Number(update.progress)) ? String(Math.max(0, Math.min(100, Math.round(Number(update.progress))))) + '%' : '—'],
+      ['说明', update && update.message ? update.message : '—'],
+      ['错误', update && update.error ? update.error : '—'],
+      ['更新时间', update ? fmtDateTime(update.updated_at) : '—']
+    ]));
+
+    td.append(grid);
+    tr.append(td);
+    return tr;
+  }
+
+  function nodeInlineUpdateBadge(node) {
+    var meta = nodeUpdateMeta(node);
+    if (!meta.update || !meta.state || meta.docker) return null;
+    if (meta.state === 'idle' || meta.state === 'success' || meta.state === 'up_to_date') return null;
+    var label = nodeUpdateStateLabel(meta.state);
+    var progress = Number(meta.update.progress);
+    if (meta.active && Number.isFinite(progress)) {
+      label += ' ' + Math.max(0, Math.min(100, Math.round(progress))) + '%';
+    }
+    var result = badge(label, NODE_UPDATE_VARIANTS[meta.state] || 'warn');
+    result.classList.add('node-inline-update');
+    return result;
+  }
+
+  function toggleNodeDetail(id) {
+    if (!id) return;
+    if (state.nodes.expanded.has(id)) state.nodes.expanded.delete(id);
+    else state.nodes.expanded.add(id);
+    renderNodesTable();
+  }
+
   // 仅 runtime=binary 且在线、update_capable 不为 false 的节点提供可用更新按钮；
   // 更新进行中时按钮禁用并显示「更新中」。
   function nodeUpdateClearButton(node) {
@@ -2633,23 +2801,27 @@
     }
   }
 
-  function nodeRow(node) {
-    var tr = el('tr');
+  function nodeRow(node, expanded) {
+    var tr = el('tr', expanded ? 'node-row-expanded' : null);
     var geo = node.geo || {};
 
     var tdName = nodeCell('name', 'col-name');
+    var nameLine = el('div', 'node-name-main');
+    var toggle = el('button', 'node-expand');
+    toggle.type = 'button';
+    toggle.dataset.action = 'nodes-expand';
+    toggle.dataset.id = node.id;
+    toggle.setAttribute('aria-expanded', expanded ? 'true' : 'false');
+    toggle.title = expanded ? '收起节点详情' : '展开节点详情';
+    toggle.append(el('span', 'node-expand-icon', '›'));
+    nameLine.append(toggle);
     var main = el('span', 'cell-main', node.alias || node.id || '—');
-    tdName.append(main);
+    nameLine.append(main);
+    if (node.enabled === false) nameLine.append(badge('已禁用', 'disabled'));
+    tdName.append(nameLine);
     if (node.alias && node.id) tdName.append(el('span', 'cell-sub', node.id));
-    if (Array.isArray(node.tags) && node.tags.length) {
-      var tags = el('span', 'cell-chips');
-      node.tags.forEach(function (tag) { tags.append(el('span', 'tag', tag)); });
-      tdName.append(tags);
-    }
-    if (node.duplicate_of) {
-      tdName.append(el('span', 'cell-sub', '出口与 ' + node.duplicate_of + ' 重复'));
-    }
-    if (node.enabled === false) tdName.append(badge('已禁用', 'disabled'));
+    var inlineUpdate = nodeInlineUpdateBadge(node);
+    if (inlineUpdate) tdName.append(inlineUpdate);
     tr.append(tdName);
     tr.append(nodeGroupsCell(node));
     tr.append(nodeEgressCell(node));
@@ -2740,7 +2912,11 @@
       return;
     }
     var frag = document.createDocumentFragment();
-    state.nodes.items.forEach(function (node) { frag.append(nodeRow(node)); });
+    state.nodes.items.forEach(function (node) {
+      var expanded = state.nodes.expanded.has(node.id);
+      frag.append(nodeRow(node, expanded));
+      if (expanded) frag.append(nodeDetailRow(node));
+    });
     tbody.replaceChildren(frag);
     refreshNodesUpdateAllButton();
   }
@@ -5002,6 +5178,7 @@
       }
     },
     'nodes-edit': function (target) { openNodeEdit(target.dataset.id); },
+    'nodes-expand': function (target) { toggleNodeDetail(target.dataset.id); },
     'nodes-kick': function (target) { openNodeKick(target.dataset.id); },
     'nodes-probe': function (target) { openNodeProbe(target.dataset.id); },
     'nodes-install': function (target) { openNodeInstall(target.dataset.id); },
