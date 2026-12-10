@@ -123,20 +123,27 @@ func copyBody(ctx context.Context, dst io.Writer, src io.Reader, mode copyMode, 
 	}
 }
 
-// writeChunk writes one HTTP chunk (size line, data, trailing CRLF).
+// chunkCRLF terminates a non-final chunk's data.
+var chunkCRLF = []byte("\r\n")
+
+// writeChunk writes one HTTP chunk (size line, data, trailing CRLF) without
+// allocating a data-sized temporary buffer. The old implementation built a new
+// len(data)+overhead buffer for every 32 KiB read, which defeated most of the
+// relay buffer pool on chunked responses (the dominant path for browsing).
 func writeChunk(dst io.Writer, data []byte, beforeWrite func()) error {
 	var hexbuf [18]byte
-	line := hexbuf[:0]
-	line = strconv.AppendInt(line, int64(len(data)), 16)
+	line := strconv.AppendInt(hexbuf[:0], int64(len(data)), 16)
 	line = append(line, '\r', '\n')
-	head := make([]byte, 0, len(line)+len(data)+2)
-	head = append(head, line...)
-	head = append(head, data...)
-	head = append(head, '\r', '\n')
 	if beforeWrite != nil {
 		beforeWrite()
 	}
-	return writeFull(dst, head)
+	if err := writeFull(dst, line); err != nil {
+		return err
+	}
+	if err := writeFull(dst, data); err != nil {
+		return err
+	}
+	return writeFull(dst, chunkCRLF)
 }
 
 // readDeadliner / writeDeadliner are the optional deadline capabilities of a

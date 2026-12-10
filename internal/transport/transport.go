@@ -120,7 +120,7 @@ type QUICOptions struct {
 	KeepAlivePeriod   time.Duration
 	EnableDatagrams   bool
 	Allow0RTT         bool
-	CongestionControl string // cubic | bbr
+	CongestionControl string // legacy compatibility; quic-go v0.48.2 cannot apply it
 	QLogDir           string
 	InitialPacketSize uint16
 	// MaxIncomingStreams caps concurrent peer streams (server side).

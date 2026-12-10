@@ -926,13 +926,30 @@ func nodeOrEmpty(st *upstreamStream) string {
 	return st.node.ID
 }
 
+// httpMethodRetrySafe reports whether a failed HTTP round trip may be replayed
+// after the request head was written. PUT/DELETE are idempotent by RFC 9110;
+// POST and PATCH are not and must never be retried once the request could have
+// reached the origin.
+func httpMethodRetrySafe(method string) bool {
+	switch strings.ToUpper(method) {
+	case http.MethodGet, http.MethodHead, http.MethodOptions, http.MethodTrace,
+		http.MethodPut, http.MethodDelete:
+		return true
+	default:
+		return false
+	}
+}
+
 // forwardOnce performs one full round trip on an already opened stream.
 func (h *HTTPProxy) forwardOnce(ctx context.Context, conn net.Conn, br *bufio.Reader, req *httpRequest, plan *requestPlan, up *upstreamStream, target model.RequestTarget, traceHex string, t timeouts) requestOutcome {
 	if err := writeUpstreamRequestHead(up, plan, t.writeBlock); err != nil {
+		// Even a partially written head may be acted on by an origin, so only
+		// replay methods that are defined as idempotent.
+		safe := httpMethodRetrySafe(plan.method)
 		if isTimeout(err) {
-			return requestOutcome{retrySafe: true, cause: err, err: newProxyError(504, 0x06, "connection_timeout", "向代理节点写入请求超时", err)}
+			return requestOutcome{retrySafe: safe, cause: err, err: newProxyError(504, 0x06, "connection_timeout", "向代理节点写入请求超时", err)}
 		}
-		return requestOutcome{retrySafe: true, cause: err, err: errUpstreamClosed(err)}
+		return requestOutcome{retrySafe: safe, cause: err, err: errUpstreamClosed(err)}
 	}
 	if plan.expectContinue && plan.hasBody {
 		if err := h.writeContinue(conn); err != nil {
@@ -979,7 +996,7 @@ func (h *HTTPProxy) writeContinue(conn net.Conn) error {
 // readAndRelayResponse reads the upstream response (consuming informational
 // responses) and relays the final one to the client.
 func (h *HTTPProxy) readAndRelayResponse(ctx context.Context, conn net.Conn, br *bufio.Reader, req *httpRequest, plan *requestPlan, up *upstreamStream, bodySent bool, traceHex, credID string, t timeouts) requestOutcome {
-	retrySafe := !plan.hasBody || !bodySent
+	retrySafe := httpMethodRetrySafe(plan.method) && (!plan.hasBody || !bodySent)
 	readRequest := &http.Request{Method: req.method}
 	for {
 		up.setReadDeadline(time.Now().Add(t.idle))

@@ -49,20 +49,19 @@ func (s *Selector) leastInflightIndex(nodes []*model.Node) int {
 
 // fastestIndex picks the node with the smallest latency EWMA.
 //
-// Nodes that have never been sampled (latency <= 0 in the registry snapshot and
-// no local EWMA) are treated as neutral and preferred over sampled nodes: this
-// is a bounded exploration step that gives every node one sample instead of
-// starving new nodes forever or treating them as infinitely fast. Nodes sampled
-// by OnLatency or by the registry join the regular comparison afterwards.
-// Ties are broken uniformly at random.
+// Nodes that have never been sampled are treated as neutral and preferred over
+// sampled nodes: this is a bounded exploration step that gives every node one
+// sample instead of starving new nodes forever or treating them as infinitely
+// fast. A real zero-millisecond sample is still known and joins the regular
+// comparison. Ties are broken uniformly at random.
 func (s *Selector) fastestIndex(nodes []*model.Node) int {
 	lats := make([]float64, len(nodes))
 	unknown := make([]int, 0, len(nodes))
 	known := make([]int, 0, len(nodes))
 	for i, n := range nodes {
-		lat := s.effectiveLatency(n)
+		lat, sampled := s.effectiveLatencySample(n)
 		lats[i] = lat
-		if lat <= 0 || math.IsNaN(lat) || math.IsInf(lat, 0) {
+		if !sampled || math.IsNaN(lat) || math.IsInf(lat, 0) {
 			unknown = append(unknown, i)
 		} else {
 			known = append(known, i)

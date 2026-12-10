@@ -69,7 +69,7 @@ type TunnelConfig struct {
 	AllowPlainWS  bool   `yaml:"allow_plain_ws"`
 	ALPN          string `yaml:"alpn"`
 	MaxFrameBytes int    `yaml:"max_frame_bytes"`
-	QUICCC        string `yaml:"quic_cc"` // cubic | bbr
+	QUICCC        string `yaml:"quic_cc"` // legacy compatibility field; only cubic accepted
 	QLogDir       string `yaml:"qlog_dir"`
 }
 
@@ -397,10 +397,15 @@ func (c *ServerConfig) Validate() error {
 	if c.Tunnel.MaxFrameBytes != 64*1024 {
 		return fieldErr("tunnel.max_frame_bytes", "must be 65536 (the protocol frame limit is negotiated and fixed in this version)")
 	}
-	switch strings.ToLower(c.Tunnel.QUICCC) {
-	case "", "cubic", "bbr":
+	// quic-go v0.48.2 removed Config.CongestionControl. Accepting bbr here
+	// would silently run CUBIC and make the documented knob a lie, so reject it
+	// at config/CI validation time instead of warning at runtime.
+	switch strings.ToLower(strings.TrimSpace(c.Tunnel.QUICCC)) {
+	case "", "cubic":
+	case "bbr":
+		return fieldErr("tunnel.quic_cc", "bbr is not supported by the bundled quic-go v0.48.2; use cubic")
 	default:
-		return fieldErr("tunnel.quic_cc", "must be cubic or bbr")
+		return fieldErr("tunnel.quic_cc", "must be cubic (bbr is not supported by the bundled quic-go)")
 	}
 	// TLS.
 	switch c.TLS.Mode {

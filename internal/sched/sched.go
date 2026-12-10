@@ -16,6 +16,7 @@ package sched
 import (
 	"errors"
 	"fmt"
+	"math"
 	"math/rand"
 	"strings"
 	"sync"
@@ -112,8 +113,9 @@ type Selector struct {
 	weightedMu sync.Mutex
 	weighted   map[string]int // smooth weighted round-robin current weights
 
-	latencyMu sync.Mutex
-	latency   map[string]float64 // node ID -> latency EWMA in milliseconds
+	latencyMu      sync.Mutex
+	latency        map[string]float64 // node ID -> latency EWMA in milliseconds
+	latencySampled map[string]bool    // node ID -> at least one local sample exists
 }
 
 // NewSelector builds a Selector with the supplied options.
@@ -127,14 +129,15 @@ func NewSelector(opts Options) *Selector {
 		now = time.Now
 	}
 	s := &Selector{
-		settings: settings,
-		now:      now,
-		onAudit:  opts.OnAudit,
-		rng:      opts.Random,
-		sticky:   newStickyStore(),
-		breakers: newBreakerRegistry(),
-		weighted: make(map[string]int),
-		latency:  make(map[string]float64),
+		settings:       settings,
+		now:            now,
+		onAudit:        opts.OnAudit,
+		rng:            opts.Random,
+		sticky:         newStickyStore(),
+		breakers:       newBreakerRegistry(),
+		weighted:       make(map[string]int),
+		latency:        make(map[string]float64),
+		latencySampled: make(map[string]bool),
 	}
 	s.rules.Store(&ruleSet{})
 	return s
@@ -418,31 +421,47 @@ func (s *Selector) OnStreamResult(nodeID string, err error) {
 
 // OnLatency records a latency sample for nodeID. The scheduler keeps its own
 // EWMA which is used by the fastest strategy when the registry snapshot has no
-// latency value yet.
+// latency value yet. A zero duration is a valid sample for a sub-millisecond
+// dial and is tracked separately from the "never sampled" state.
 func (s *Selector) OnLatency(nodeID string, latency time.Duration) {
 	if nodeID == "" || latency < 0 {
 		return
 	}
 	ms := float64(latency) / float64(time.Millisecond)
 	s.latencyMu.Lock()
-	if old, ok := s.latency[nodeID]; ok && old > 0 {
+	if old, ok := s.latency[nodeID]; ok {
 		s.latency[nodeID] = latencyAlpha*ms + (1-latencyAlpha)*old
 	} else {
 		s.latency[nodeID] = ms
 	}
+	s.latencySampled[nodeID] = true
 	s.latencyMu.Unlock()
 }
 
-// effectiveLatency returns the latency used by the fastest strategy: the
-// registry snapshot wins, the locally recorded EWMA is the fallback. Values <= 0
-// mean "never sampled".
-func (s *Selector) effectiveLatency(node *model.Node) float64 {
+// effectiveLatencySample returns the latency used by the fastest strategy and
+// whether the node has ever been sampled. The registry snapshot wins, the
+// locally recorded EWMA is the fallback. A zero value with sampled=true is a
+// real zero-millisecond measurement, not "unknown".
+func (s *Selector) effectiveLatencySample(node *model.Node) (float64, bool) {
 	if node.LatencyEWMA > 0 {
-		return node.LatencyEWMA
+		return node.LatencyEWMA, true
+	}
+	if node.LatencyEWMA < 0 || math.IsNaN(node.LatencyEWMA) || math.IsInf(node.LatencyEWMA, 0) {
+		return 0, false
 	}
 	s.latencyMu.Lock()
 	defer s.latencyMu.Unlock()
-	return s.latency[node.ID]
+	if !s.latencySampled[node.ID] {
+		return 0, false
+	}
+	return s.latency[node.ID], true
+}
+
+// effectiveLatency returns the latency used by the fastest strategy, retaining
+// the historical helper API for tests and callers that only need the value.
+func (s *Selector) effectiveLatency(node *model.Node) float64 {
+	lat, _ := s.effectiveLatencySample(node)
+	return lat
 }
 
 // SetStickyRules compiles and installs the sticky blacklist. On validation

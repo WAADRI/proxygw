@@ -43,7 +43,7 @@ tunnel:
   allow_plain_ws: false # 仅回环/开发允许明文 ws://，开启会打印告警
   alpn: proxygw/1
   max_frame_bytes: 65536
-  quic_cc: cubic    # cubic | bbr
+  quic_cc: cubic    # 仅 cubic；bbr 需要升级 quic-go 后另行实现，当前会被配置校验拒绝
   qlog_dir: ""      # 可选：QUIC qlog 输出目录
 
 tls:

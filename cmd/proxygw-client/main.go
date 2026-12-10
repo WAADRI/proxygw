@@ -214,7 +214,7 @@ func runClientLoop(ctx context.Context, logger *slog.Logger, cfg *config.ClientC
 			return 0
 		}
 		if runErr != nil {
-			if nodeagentFatal(runErr) {
+			if nodeagent.IsFatal(runErr) {
 				logger.Error("节点因致命错误退出（不会自动重连）", "error", runErr)
 			} else {
 				logger.Error("节点异常退出", "error", runErr)
@@ -263,26 +263,6 @@ func loadClientConfig(path string) (*config.ClientConfig, []string, error) {
 		return nil, nil, fmt.Errorf("config: file %s: %w", path, err)
 	}
 	return config.LoadClient(path)
-}
-
-// nodeagentFatal avoids importing nodeagent in main just for one check; the
-// app layer already classifies pin mismatches as fatal, so a simple string
-// match keeps the exit log accurate.
-func nodeagentFatal(err error) bool {
-	if err == nil {
-		return false
-	}
-	s := err.Error()
-	return contains(s, "pin") || contains(s, "authentication") || contains(s, "version") || contains(s, "fatal")
-}
-
-func contains(s, sub string) bool {
-	for i := 0; i+len(sub) <= len(s); i++ {
-		if s[i:i+len(sub)] == sub {
-			return true
-		}
-	}
-	return false
 }
 
 func writeJSON(v any) {

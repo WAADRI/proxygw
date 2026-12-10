@@ -33,7 +33,7 @@
 | 传输层 | `Transport` 接口抽象；QUIC（默认主用）与 WebSocket 回退共享同一套流语义；同一端口 UDP/QUIC + TCP/wss；2s 回退与 1/2/4…10 分钟退避；多平面（默认 2，1–8）按哈希分流；会话/流状态机与统一超时规范对齐 |
 | 代理入口 | HTTP absolute-form 普通转发、CONNECT、Upgrade/101 透传、keep-alive、分块传输；SOCKS5（RFC1928/1929，仅 CONNECT）；三入口共用同一条认证→授权→选点→建流→转发管线 |
 | 授权 | 凭据多套、argon2id、组绑定、fail-closed（组内无节点返回 503，绝不回退全部节点）、禁用/过期即时踢会话、来源 CIDR/协议/并发/带宽限制 |
-| 调度 | random / least_inflight / fastest / weighted(SWRR)；会话粘性（TTL 滑动、每节点 key 上限）；粘性黑名单（来源 IP、目标与节点三维度，优先级最高）；熔断 closed/open/half_open；令牌桶限流；响应首字节前透明重试一次；ACL `route` 动作可按目标域名/IP/CIDR 强制节点组并覆盖凭据组 |
+| 调度 | random / least_inflight / fastest / weighted(SWRR)；会话粘性（TTL 滑动、每节点 key 上限）；粘性黑名单（来源 IP、目标与节点三维度，优先级最高）；熔断 closed/open/half_open；令牌桶限流；响应首字节前透明重试一次（仅幂等方法，POST/PATCH 不重放）；ACL `route` 动作可按目标域名/IP/CIDR 强制节点组并覆盖凭据组 |
 | 节点在途 | `inflight` 表示节点当前活跃数据流数（从目标拨号到转发结束），不是仅 10s 拨号计数；`least_inflight` 使用该值。粘性命中会优先复用绑定节点，因此开启粘性时新请求不一定严格按最少在途分配；关闭粘性或使用新的“凭据+来源 IP”key 才能看到严格均衡 |
 | 节点元数据 | 出口 IP 由节点自行探测（手工 > HTTPS 回声，IPv4/IPv6 分别处理）；出口去重与「独立出口 IP 数」；MMDB + preset/template/schema 三层归属地 provider（禁止格式嗅探）；字段级 source；SSRF 防护；provider 测试按钮；节点拨测（ping/tcping/http/dns）；DNS 专项转发 |
 | 面板 | 登录（argon2id + JWT + 登录限速/锁定 + 可选 TOTP）、总览指标卡/趋势/证书/会话/TopN/运行设置、节点/组/凭据/规则 CRUD、运行设置热更+撤销、审计查询、SSE 实时推送 + 3s 轮询兜底 |
@@ -282,7 +282,7 @@ proxy:
 - TLS 1.3 + 自定义 ALPN `proxygw/1`；每条被代理连接对应一条**原生双向流**（流控、丢包恢复、拥塞控制交给 QUIC）。
 - 建流结果：节点在**同一条流的反向首字节**写状态码（`code(1) | msg_len(2) | msg`）。
 - 控制流：首条 client-initiated 双向流承载 HELLO/HEARTBEAT/STATS/PROBE。
-- 0-RTT 仅控制流；数据流等待握手确认后建立；开启 datagram 扩展预留 UDP 能力（本版不承载业务流量）；可选 qlog、拥塞控制可配（cubic/bbr 默认 cubic）。
+- 0-RTT 仅控制流；数据流等待握手确认后建立；开启 datagram 扩展预留 UDP 能力（本版不承载业务流量）；可选 qlog；拥塞控制固定 CUBIC（`tunnel.quic_cc: bbr` 会被配置校验拒绝，因为当前 quic-go 版本没有可用的拥塞控制接口）。
 - 多平面：每节点 N 条 QUIC 连接，服务端按 trace id 哈希选平面。
 
 ### 关键超时
@@ -475,11 +475,11 @@ sudo ./scripts/install-node.sh --server https://gw.example.com:443 \
 8. **粘性黑名单**：来源 IP/CIDR、目标维度与节点维度任一命中即生效，优先级高于粘性；来源维度用于让指定客户端 IP 不使用粘性；面板提供「试算命中哪条规则」。
 9. **0-RTT**：协议与 QUIC 配置开启 0-RTT 会话恢复，但数据流必须等握手确认；控制流允许 0-RTT。本版未实现 QUIC 0-RTT 完整回放防护之外的业务优化，README 明确标注。
 10. **PROXY protocol v2**：服务端在 CDN/LB 之后时从 PROXY 头取真实源/对端地址；未启用时使用 TCP 对端地址。
-11. **透明重试**：仅在向客户端提交响应首字节前重试（HTTP 状态行未写、CONNECT 未回 200、SOCKS5 未回成功），最多按 `settings.scheduler.retry.max_attempts` 换节点；已提交后绝不重试。
+11. **透明重试**：仅在向客户端提交响应首字节前重试（HTTP 状态行未写、CONNECT 未回 200、SOCKS5 未回成功），最多按 `settings.scheduler.retry.max_attempts` 换节点；已提交后绝不重试。HTTP 的响应读取/请求头写入重试只对 RFC 幂等方法（GET/HEAD/OPTIONS/TRACE/PUT/DELETE）开放，POST/PATCH 即使没有 body 也不会重放。
 12. **客户端行为参数固定**：心跳/握手/退避/并发内置，配置出现即忽略并告警；`quic_fallback` 作为传输选择参数保留可配（1–5s）。
 13. **测试专用豁免**：内部集成测试需要把回环地址作为代理目标，通过环境变量 `NP_ACL_ALLOW_LOOPBACK_TARGETS=1` 仅在测试中豁免 ACL 强制拒绝清单；生产默认关闭，README 明确标注。
 14. **未实现/降级项**：通用 UDP 中继（非目标，SOCKS5 UDP ASSOCIATE 返回 0x07）、插件系统与 JS 热加载、多租户计费、多服务端共享节点池、面板远程执行。ACME 自动签发、qlog/DPLPMTUD 依赖 quic-go 版本能力，若构建环境 API 不支持则以注释与日志标注。
-15. **quic-go v0.48.2 的能力边界**：该版本公共 API 已移除 `Config.CongestionControl`，因此 `tunnel.quic_cc: bbr` 会被接受但**实际不生效**（默认 CUBIC 由 quic-go 内部决定）；DPLPMTUD 在该版本默认启用、没有独立开关，代码未禁用它；qlog 通过 `QLogDir` 启用。若必须可选 BBR，需要升级 quic-go 并做 API 迁移，本版不为此引入回归风险。
+15. **quic-go v0.48.2 的能力边界**：该版本公共 API 已移除 `Config.CongestionControl`，因此 `tunnel.quic_cc: bbr` 已被配置校验拒绝（`-check-config` 同样会失败），不会出现“配置写了 bbr、实际仍跑 CUBIC”的静默偏差；DPLPMTUD 在该版本默认启用、没有独立开关，代码未禁用它；qlog 通过 `QLogDir` 启用。若必须可选 BBR，需要升级 quic-go 并做 API 迁移，本版不为此引入回归风险。
 16. **WebSocket 流 ID 与 epoch**：WS 路径流 ID = `epoch<<20 | seq`；seq 按角色奇偶分配（dialer 奇数、listener 偶数）避免双向同时开流的 ID 碰撞。transport 严格按客户端 HELLO_ACK 中下发的 epoch 过滤迟到帧；在 `SetEpoch` 之前允许任意 epoch（节点在 HELLO_ACK 前已启动 accept 循环，服务端在 ACK 前完成 `SetEpoch`，避免误丢合法首流）。
 17. **WS 半关闭与 CloseRead**：WS 线上协议用 FIN 表示单向半关闭（双向 FIN 后释放）；协议没有「只停读」帧，`CloseRead` 表现为本地丢弃接收并回补窗口，RST 表示整条流异常终止，对端看到 `StreamResetError` 而非 EOF。QUIC 路径分别映射 `Close()`/`CancelRead`/`CancelWrite`。
 18. **zstd 压缩协商**：压缩必须三方交集——服务端运行设置 `compression_enabled`、节点 HELLO `compression=true`、HELLO capability 含 `zstd`；服务端只在协商成立时在 OPEN 头置压缩位并在流上包装 zstd，节点仅对带压缩位的流解压/压缩。OPEN 元信息与建流结果永远不压缩；字节统计按压缩前明文计。
@@ -535,7 +535,7 @@ go test ./internal/integration/ -v   # 进程内端到端集成测试
 - 单元/集成测试覆盖：调度策略、粘性、黑名单、熔断、组过滤与 fail-closed、ACL、帧编解码/窗口、会话与流状态机、配置加载、凭据校验、证书与 pin、Geo provider 解析/SSRF、HTTP/CONNECT/SOCKS5 端到端。
 - 集成测试使用进程内服务端 + 2 个模拟节点 + 本地 echo/HTTP 服务，覆盖三种代理入口、组隔离、故障转移与透明重试。
 - GitHub Actions：
-  - `CI`：gofmt、`go build`、`go vet`、`go test -race ./...`；
+  - `CI`：gofmt、`go build`、`go vet`、`go test -race ./...`；另有一个 `go 1.22.x` 最低版本 job，专门验证 `go.mod` 声明的最低版本，而不是只靠 1.24 开发工具链；
   - `Build`：Linux/macOS/Windows 多平台二进制、GHCR 多架构 Docker 镜像；推送 `v*` tag 时自动创建 Release。
 
 ## 故障排查

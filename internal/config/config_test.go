@@ -134,6 +134,7 @@ func TestServerValidationErrors(t *testing.T) {
 		}, "auth_mode=none"},
 		{"duplicate listeners", func(c *ServerConfig) { c.Proxy.HTTPListen = c.Proxy.SOCKS5Listen }, "duplicate listen"},
 		{"bad strategy", func(c *ServerConfig) { c.Settings.Scheduler.Strategy = "nope" }, "scheduler.strategy"},
+		{"unsupported quic_cc", func(c *ServerConfig) { c.Tunnel.QUICCC = "bbr" }, "quic_cc"},
 		{"ca without cert", func(c *ServerConfig) { c.TLS.Mode = "ca" }, "tls.cert_file"},
 		{"insecure public", func(c *ServerConfig) {
 			c.TLS.Mode = "insecure"

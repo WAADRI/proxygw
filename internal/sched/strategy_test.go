@@ -121,6 +121,34 @@ func TestFastestLocalEWMA(t *testing.T) {
 	}
 }
 
+// TestFastestZeroLatencySample verifies a zero-millisecond measurement is a
+// real sample, not the "never sampled" sentinel. Sub-millisecond dials truncate
+// to zero and must still participate in the known pool.
+func TestFastestZeroLatencySample(t *testing.T) {
+	sel, _, _ := newStrategySelector(t, model.StrategyFastest)
+	sel.OnLatency("zero", 0)
+	zero := makeNode("zero")
+	slow := makeNode("slow")
+	slow.LatencyEWMA = 10
+
+	lat, sampled := sel.effectiveLatencySample(zero)
+	if !sampled {
+		t.Fatal("zero-millisecond latency was treated as unsampled")
+	}
+	if lat != 0 {
+		t.Fatalf("zero sample latency = %f, want 0", lat)
+	}
+	for i := 0; i < 100; i++ {
+		node, _, err := sel.Select(Request{}, []*model.Node{slow, zero})
+		if err != nil {
+			t.Fatalf("Select: %v", err)
+		}
+		if node.ID != "zero" {
+			t.Fatalf("fastest picked %s, want zero-latency node", node.ID)
+		}
+	}
+}
+
 func TestWeightedDistribution(t *testing.T) {
 	sel, _, _ := newStrategySelector(t, model.StrategyWeighted)
 	a, b, c := makeNode("a"), makeNode("b"), makeNode("c")
